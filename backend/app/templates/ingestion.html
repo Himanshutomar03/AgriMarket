@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgriMarket – Market Prices</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">🌾 AgriMarket</div>
+    <div class="nav-right">
+      <a href="/ui/dashboard" style="color:#fff;">← Dashboard</a>
+      <span id="user-name" class="nav-user"></span>
+      <button class="btn btn-outline" onclick="logout()">Logout</button>
+    </div>
+  </nav>
+
+  <div class="dashboard">
+    <h1>📊 Market Prices – Ingestion Dashboard</h1>
+    <p class="subtitle">Daily mandi price data fetched from data.gov.in</p>
+
+    <div style="margin-bottom:20px;">
+      <strong>Total records loaded: </strong><span id="total-count">loading…</span>
+    </div>
+
+    <h3>Recent 50 Records</h3>
+    <div style="overflow-x:auto;">
+      <table id="prices-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>State</th>
+            <th>District</th>
+            <th>Market</th>
+            <th>Commodity</th>
+            <th>Variety</th>
+            <th>Min Price</th>
+            <th>Modal Price</th>
+            <th>Max Price</th>
+            <th>Date</th>
+          </tr>
+        </thead>
+        <tbody id="prices-body">
+          <tr><td colspan="10" style="text-align:center;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    if (user) document.getElementById('user-name').textContent = user.full_name;
+
+    function logout() {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.href = '/ui/signin';
+    }
+
+    async function loadPrices() {
+      try {
+        const res = await fetch('/api/v1/prices/daily?limit=50');
+        const data = await res.json();
+        const rows = Array.isArray(data) ? data : (data.data || data.records || []);
+        document.getElementById('total-count').textContent = rows.length + ' shown';
+
+        const tbody = document.getElementById('prices-body');
+        if (rows.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;">No data available</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map((r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td>${r.state || r.State || '-'}</td>
+            <td>${r.district || r.District || '-'}</td>
+            <td>${r.market || r.Market || '-'}</td>
+            <td>${r.commodity || r.Commodity || '-'}</td>
+            <td>${r.variety || r.Variety || '-'}</td>
+            <td>₹${r.min_price || r.Min_x0020_Price || '-'}</td>
+            <td>₹${r.modal_price || r.Modal_x0020_Price || '-'}</td>
+            <td>₹${r.max_price || r.Max_x0020_Price || '-'}</td>
+            <td>${r.price_date || r.Arrival_Date || '-'}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        document.getElementById('prices-body').innerHTML =
+          '<tr><td colspan="10" style="text-align:center;color:red;">Failed to load data</td></tr>';
+      }
+    }
+    loadPrices();
+  </script>
+</body>
+</html>

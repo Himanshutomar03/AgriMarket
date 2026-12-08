@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "AgriMarket",
+    "slug": "agrimarket",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#f0fdf4"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#f0fdf4"
+      }
+    }
+  }
+}

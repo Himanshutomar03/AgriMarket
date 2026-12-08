@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgriMarket – Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Top navbar -->
+  <nav class="navbar">
+    <div class="nav-brand">🌾 AgriMarket</div>
+    <div class="nav-right">
+      <span id="user-name" class="nav-user"></span>
+      <button class="btn btn-outline" onclick="logout()">Logout</button>
+    </div>
+  </nav>
+
+  <div class="dashboard">
+    <h1>Welcome to AgriMarket Intelligence</h1>
+    <p class="subtitle" id="greeting"></p>
+
+    <div class="card-grid">
+      <!-- Card: Market Prices -->
+      <div class="dash-card">
+        <div class="dash-card-icon">📊</div>
+        <h3>Market Prices</h3>
+        <p>View today's mandi prices across states and commodities.</p>
+        <a href="/ui/ingestion" class="btn btn-small">View Prices</a>
+      </div>
+
+      <!-- Card: My Profile -->
+      <div class="dash-card">
+        <div class="dash-card-icon">👤</div>
+        <h3>My Profile</h3>
+        <p>Manage your account details and preferences.</p>
+        <button class="btn btn-small" disabled>Coming Soon</button>
+      </div>
+
+      <!-- Card: Transactions -->
+      <div class="dash-card">
+        <div class="dash-card-icon">💰</div>
+        <h3>Transactions</h3>
+        <p>Track your buy/sell transactions and payment history.</p>
+        <button class="btn btn-small" disabled>Coming Soon</button>
+      </div>
+
+      <!-- Card: Quality Tests -->
+      <div class="dash-card">
+        <div class="dash-card-icon">🔬</div>
+        <h3>Quality Tests</h3>
+        <p>Submit crop samples and view quality test results.</p>
+        <button class="btn btn-small" disabled>Coming Soon</button>
+      </div>
+
+      <!-- Card: Notifications -->
+      <div class="dash-card">
+        <div class="dash-card-icon">🔔</div>
+        <h3>Notifications</h3>
+        <p>Stay updated with price alerts and buyer matches.</p>
+        <button class="btn btn-small" disabled>Coming Soon</button>
+      </div>
+
+      <!-- Card: Support -->
+      <div class="dash-card">
+        <div class="dash-card-icon">🛟</div>
+        <h3>Grievances</h3>
+        <p>Raise and track support tickets and complaints.</p>
+        <button class="btn btn-small" disabled>Coming Soon</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Guard: redirect to signin if no token
+    const token = localStorage.getItem('token');
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    if (!token || !user) {
+      window.location.href = '/ui/signin';
+    } else {
+      document.getElementById('user-name').textContent = user.full_name;
+      document.getElementById('greeting').textContent =
+        `Hello, ${user.full_name}! You are logged in as ${user.role}.`;
+    }
+
+    function logout() {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.href = '/ui/signin';
+    }
+  </script>
+</body>
+</html>
