@@ -29,6 +29,11 @@ from backend.app.api.v1.routes import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start the background scheduler on startup and shut it down on exit."""
+    from backend.app.core.database import Base, engine
+    import backend.app.models  # noqa: F401 - register SQLAlchemy models
+
+    Base.metadata.create_all(bind=engine)
+
     if os.getenv("TESTING") != "1":
         from backend.app.background_tasks.scheduler import (
             scheduler,

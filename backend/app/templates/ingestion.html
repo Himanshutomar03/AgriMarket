@@ -21,10 +21,45 @@
     <p class="subtitle">Daily mandi price data fetched from data.gov.in</p>
 
     <div style="margin-bottom:20px;">
-      <strong>Total records loaded: </strong><span id="total-count">loading…</span>
+      <strong>Total records loaded: </strong><span id="total-count" aria-live="polite">loading…</span>
     </div>
 
-    <h3>Recent 50 Records</h3>
+    <form id="filters-form" class="price-filters">
+      <div class="form-group">
+        <label for="state-filter">State</label>
+        <select id="state-filter" name="state">
+          <option value="">All states</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="district-filter">District</label>
+        <select id="district-filter" name="district">
+          <option value="">All districts</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="market-filter">Market</label>
+        <select id="market-filter" name="market">
+          <option value="">All markets</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="commodity-filter">Commodity</label>
+        <select id="commodity-filter" name="commodity">
+          <option value="">All commodities</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="date-filter">Price date</label>
+        <input id="date-filter" name="date" type="date">
+      </div>
+      <div class="filter-actions">
+        <button class="btn btn-small" type="submit">Apply filters</button>
+        <button class="btn btn-small btn-secondary" type="reset">Clear</button>
+      </div>
+    </form>
+
+    <h3>Matching Market Prices</h3>
     <div style="overflow-x:auto;">
       <table id="prices-table">
         <thead>
@@ -46,9 +81,19 @@
         </tbody>
       </table>
     </div>
+    <div class="table-pagination">
+      <span id="pagination-info" aria-live="polite">Loading records…</span>
+      <div class="pagination-actions">
+        <button id="previous-page" class="btn btn-small" type="button" disabled>Back</button>
+        <button id="next-page" class="btn btn-small" type="button" disabled>Next</button>
+      </div>
+    </div>
   </div>
 
   <script>
+    const pageSize = 50;
+    let currentPage = 0;
+
     const user = JSON.parse(localStorage.getItem('user') || 'null');
     if (user) document.getElementById('user-name').textContent = user.full_name;
 
@@ -58,38 +103,143 @@
       window.location.href = '/ui/signin';
     }
 
+    function showMessage(message, isError = false) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 10;
+      cell.style.textAlign = 'center';
+      if (isError) cell.style.color = 'red';
+      cell.textContent = message;
+      row.appendChild(cell);
+      document.getElementById('prices-body').replaceChildren(row);
+    }
+
+    function populateSelect(id, values) {
+      const select = document.getElementById(id);
+      values.forEach(value => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value;
+        select.appendChild(option);
+      });
+    }
+
+    async function loadFilterOptions() {
+      const res = await fetch('/api/v1/prices/filters');
+      if (!res.ok) {
+        throw new Error(`Failed to load filter options (${res.status})`);
+      }
+      const data = await res.json();
+      populateSelect('state-filter', data.states || []);
+      populateSelect('district-filter', data.districts || []);
+      populateSelect('market-filter', data.markets || []);
+      populateSelect('commodity-filter', data.commodities || []);
+    }
+
     async function loadPrices() {
       try {
-        const res = await fetch('/api/v1/prices/daily?limit=50');
+        const params = new URLSearchParams({
+          limit: String(pageSize),
+          offset: String(currentPage * pageSize)
+        });
+        const filters = {
+          state: document.getElementById('state-filter').value,
+          district: document.getElementById('district-filter').value,
+          market: document.getElementById('market-filter').value,
+          commodity: document.getElementById('commodity-filter').value,
+          date: document.getElementById('date-filter').value
+        };
+        Object.entries(filters).forEach(([name, value]) => {
+          if (!value) return;
+          if (name === 'date') {
+            const [year, month, day] = value.split('-');
+            params.set('arrival_date', `${day}/${month}/${year}`);
+          } else {
+            params.set(name, value);
+          }
+        });
+        const res = await fetch(`/api/v1/prices/?${params}`);
+        if (!res.ok) {
+          throw new Error(`Failed to load prices (${res.status})`);
+        }
         const data = await res.json();
         const rows = Array.isArray(data) ? data : (data.data || data.records || []);
-        document.getElementById('total-count').textContent = rows.length + ' shown';
+        const total = typeof data.total === 'number' ? data.total : rows.length;
+        document.getElementById('total-count').textContent = `${total} total (${rows.length} shown)`;
+        const offset = currentPage * pageSize;
+        document.getElementById('pagination-info').textContent = total
+          ? `Showing ${offset + 1}-${offset + rows.length} of ${total}`
+          : 'No records found';
+        document.getElementById('previous-page').disabled = currentPage === 0;
+        document.getElementById('next-page').disabled = offset + rows.length >= total;
 
         const tbody = document.getElementById('prices-body');
         if (rows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;">No data available</td></tr>';
+          showMessage('No market prices available for this selection');
           return;
         }
-        tbody.innerHTML = rows.map((r, i) => `
-          <tr>
-            <td>${i + 1}</td>
-            <td>${r.state || r.State || '-'}</td>
-            <td>${r.district || r.District || '-'}</td>
-            <td>${r.market || r.Market || '-'}</td>
-            <td>${r.commodity || r.Commodity || '-'}</td>
-            <td>${r.variety || r.Variety || '-'}</td>
-            <td>₹${r.min_price || r.Min_x0020_Price || '-'}</td>
-            <td>₹${r.modal_price || r.Modal_x0020_Price || '-'}</td>
-            <td>₹${r.max_price || r.Max_x0020_Price || '-'}</td>
-            <td>${r.price_date || r.Arrival_Date || '-'}</td>
-          </tr>
-        `).join('');
+        tbody.replaceChildren();
+        rows.forEach((r, i) => {
+          const row = document.createElement('tr');
+          const values = [
+            offset + i + 1,
+            r.state || r.State || '-',
+            r.district || r.District || '-',
+            r.market || r.Market || '-',
+            r.commodity || r.Commodity || '-',
+            r.variety || r.Variety || '-',
+            `₹${r.min_price ?? r.Min_x0020_Price ?? '-'}`,
+            `₹${r.modal_price ?? r.Modal_x0020_Price ?? '-'}`,
+            `₹${r.max_price ?? r.Max_x0020_Price ?? '-'}`,
+            r.arrival_date || r.price_date || r.Arrival_Date || '-'
+          ];
+          values.forEach(value => {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.appendChild(cell);
+          });
+          tbody.appendChild(row);
+        });
       } catch (err) {
-        document.getElementById('prices-body').innerHTML =
-          '<tr><td colspan="10" style="text-align:center;color:red;">Failed to load data</td></tr>';
+        document.getElementById('total-count').textContent = 'unavailable';
+        document.getElementById('pagination-info').textContent = 'Could not load records';
+        document.getElementById('previous-page').disabled = true;
+        document.getElementById('next-page').disabled = true;
+        showMessage(`Failed to load data: ${err.message}`, true);
       }
     }
-    loadPrices();
+
+    const filtersForm = document.getElementById('filters-form');
+    filtersForm.addEventListener('submit', event => {
+      event.preventDefault();
+      currentPage = 0;
+      loadPrices();
+    });
+    filtersForm.addEventListener('reset', () => {
+      currentPage = 0;
+      window.setTimeout(loadPrices, 0);
+    });
+    document.getElementById('previous-page').addEventListener('click', () => {
+      if (currentPage > 0) {
+        currentPage -= 1;
+        loadPrices();
+      }
+    });
+    document.getElementById('next-page').addEventListener('click', () => {
+      currentPage += 1;
+      loadPrices();
+    });
+
+    async function initializePrices() {
+      try {
+        await loadFilterOptions();
+        await loadPrices();
+      } catch (err) {
+        document.getElementById('total-count').textContent = 'unavailable';
+        showMessage(`Failed to load filters: ${err.message}`, true);
+      }
+    }
+    initializePrices();
   </script>
 </body>
 </html>

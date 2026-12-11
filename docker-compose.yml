@@ -1,34 +1,50 @@
-version: '3.9'
-
 services:
   db:
     image: postgres:16-alpine
-    container_name: agrimarket-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: agrimarket
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-agrimarket}
+      POSTGRES_USER: ${POSTGRES_USER:-agrimarket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdev-change-this}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   backend:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: agrimarket-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-agrimarket}:${POSTGRES_PASSWORD:-localdev-change-this}@db:5432/${POSTGRES_DB:-agrimarket}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-this-before-deploying}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     depends_on:
-      - db
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/agrimarket
+      backend:
+        condition: service_healthy
     ports:
-      - "8000:8000"
-    command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+      - "${WEB_PORT:-8080}:80"
 
 volumes:
   postgres_data:

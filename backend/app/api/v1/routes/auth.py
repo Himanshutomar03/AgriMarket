@@ -1,15 +1,14 @@
-"""Authentication routes – signup, signin, and JWT token issuance."""
+"""Authentication routes – signup, signin, profile lookup, and JWT issuance."""
 
-from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from jose import jwt
 from passlib.context import CryptContext
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from backend.app.api.deps import get_db
-from backend.app.core.config import settings
+from backend.app.api.deps import get_current_user, get_db
+from backend.app.core.security import create_access_token
 from backend.app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -24,7 +23,7 @@ class SignUpRequest(BaseModel):
     email: str
     phone: str
     password: str
-    role: str = "farmer"
+    role: Literal["farmer", "buyer"] = "farmer"
 
 
 class SignInRequest(BaseModel):
@@ -38,14 +37,16 @@ class TokenResponse(BaseModel):
     user: dict
 
 
-# ── Helpers ───────────────────────────────────────────────────────
+class UserProfileResponse(BaseModel):
+    id: int
+    full_name: str
+    email: str
+    phone: str
+    role: str
+    is_active: bool
+    is_verified: bool
 
-def _create_access_token(data: dict) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.jwt_access_token_expire_minutes
-    )
-    payload = {**data, "exp": expire}
-    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────
@@ -73,7 +74,7 @@ def signup(body: SignUpRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
-    token = _create_access_token({"sub": str(user.id), "email": user.email})
+    token = create_access_token(str(user.id))
     return TokenResponse(
         access_token=token,
         user={"id": user.id, "full_name": user.full_name, "email": user.email, "role": user.role},
@@ -89,8 +90,14 @@ def signin(body: SignInRequest, db: Session = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
-    token = _create_access_token({"sub": str(user.id), "email": user.email})
+    token = create_access_token(str(user.id))
     return TokenResponse(
         access_token=token,
         user={"id": user.id, "full_name": user.full_name, "email": user.email, "role": user.role},
     )
+
+
+@router.get("/me", response_model=UserProfileResponse)
+def get_me(user: User = Depends(get_current_user)) -> User:
+    """Return the authenticated user's profile."""
+    return user

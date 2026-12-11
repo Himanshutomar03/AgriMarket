@@ -23,7 +23,7 @@ def test_fetch_daily_prices_sends_key_and_filters(monkeypatch) -> None:
     request_data: dict[str, object] = {}
     payload = {"records": [{"state": "Punjab", "commodity": "Wheat"}]}
 
-    def fake_get(url, *, params, timeout):
+    def fake_get(url, *, params, timeout, headers=None):
         request_data.update(url=url, params=params, timeout=timeout)
         return httpx.Response(
             200, json=payload, request=httpx.Request("GET", url)
@@ -66,7 +66,11 @@ def test_fetch_daily_prices_rejects_invalid_response(monkeypatch) -> None:
     )
 
     def fake_get(
-        url: str, *, params: dict[str, str | int], timeout: float
+        url: str,
+        *,
+        params: dict[str, str | int],
+        timeout: float,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         assert url == market_price_ingestion.RESOURCE_URL
         assert params["api-key"] == "test-key"
@@ -100,7 +104,7 @@ def test_prices_endpoint_forwards_filters(monkeypatch) -> None:
 
     with TestClient(app) as client:
         response = client.get(
-            "/api/v1/prices?state=Punjab&commodity=Wheat&limit=20&offset=5"
+            "/api/v1/prices/live?state=Punjab&commodity=Wheat&limit=20&offset=5"
         )
 
     assert response.status_code == 200
@@ -114,6 +118,114 @@ def test_prices_endpoint_forwards_filters(monkeypatch) -> None:
         "commodity": "Wheat",
         "arrival_date": None,
     }
+
+
+def test_prices_endpoint_reads_postgres_records() -> None:
+    from datetime import date
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from backend.app.api.deps import get_db
+    from backend.app.main import app
+    from backend.app.models.base import Base
+    from backend.app.models.crop import Crop
+    from backend.app.models.market import Market
+    from backend.app.models.market_price import MarketPrice
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    tables = [Crop.__table__, Market.__table__, MarketPrice.__table__]
+    Base.metadata.create_all(engine, tables=tables)
+    session = sessionmaker(bind=engine)()
+    crop = Crop(name="Wheat")
+    market = Market(
+        name="Ludhiana Market",
+        state="Punjab",
+        district="Ludhiana",
+        is_active=True,
+    )
+    session.add_all([crop, market])
+    session.flush()
+    session.add(
+        MarketPrice(
+            market_id=market.id,
+            crop_id=crop.id,
+            price_date=date(2026, 12, 7),
+            min_price=2500,
+            max_price=2580,
+            modal_price=2550,
+        )
+    )
+    session.add(
+        MarketPrice(
+            market_id=market.id,
+            crop_id=crop.id,
+            price_date=date(2026, 12, 6),
+            min_price=2400,
+            max_price=2500,
+            modal_price=2450,
+        )
+    )
+    session.commit()
+
+    def override_get_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/v1/prices/?state=Punjab&district=Ludhiana"
+                "&market=Ludhiana%20Market&commodity=Wheat"
+                "&arrival_date=07%2F12%2F2026"
+            )
+            states_response = client.get("/api/v1/prices/states")
+            filters_response = client.get("/api/v1/prices/filters")
+            previous_page_response = client.get(
+                "/api/v1/prices/?state=Punjab&limit=1&offset=1"
+            )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        session.close()
+        Base.metadata.drop_all(engine, tables=tables)
+        engine.dispose()
+
+    assert response.status_code == 200
+    assert states_response.status_code == 200
+    assert states_response.json() == {"states": ["Punjab"]}
+    assert filters_response.status_code == 200
+    assert filters_response.json() == {
+        "states": ["Punjab"],
+        "districts": ["Ludhiana"],
+        "markets": ["Ludhiana Market"],
+        "commodities": ["Wheat"],
+    }
+    assert previous_page_response.status_code == 200
+    previous_page = previous_page_response.json()
+    assert previous_page["total"] == 2
+    assert previous_page["records"][0]["arrival_date"] == "06/12/2026"
+    payload = response.json()
+    assert payload["total"] == 1
+    assert payload["records"] == [
+        {
+            "state": "Punjab",
+            "district": "Ludhiana",
+            "market": "Ludhiana Market",
+            "commodity": "Wheat",
+            "variety": None,
+            "grade": None,
+            "arrival_date": "07/12/2026",
+            "min_price": 2500.0,
+            "max_price": 2580.0,
+            "modal_price": 2550.0,
+        }
+    ]
 
 
 # ---------------------------------------------------------------------------

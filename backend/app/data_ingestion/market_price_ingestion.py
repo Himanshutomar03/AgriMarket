@@ -14,7 +14,6 @@ import logging
 from datetime import date, datetime
 
 import httpx
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
@@ -28,6 +27,12 @@ logger = logging.getLogger(__name__)
 RESOURCE_URL = (
     f"https://api.data.gov.in/resource/{settings.data_gov_in_resource_id}"
 )
+
+# data.gov.in stalls requests using default httpx client headers.
+DEFAULT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AgriMarket/1.0",
+    "Accept": "application/json",
+}
 
 # ---------------------------------------------------------------------------
 # Custom exceptions
@@ -81,7 +86,7 @@ async def fetch_all_pages(
     all_records: list[dict] = []
     offset = 0
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=30.0, headers=DEFAULT_HEADERS) as client:
         while True:
             params: dict[str, str | int] = {
                 "api-key": settings.data_gov_in_api_key,
@@ -156,7 +161,9 @@ def fetch_daily_prices(
     )
 
     try:
-        response = httpx.get(RESOURCE_URL, params=params, timeout=15.0)
+        response = httpx.get(
+            RESOURCE_URL, params=params, headers=DEFAULT_HEADERS, timeout=15.0
+        )
         response.raise_for_status()
     except httpx.HTTPError as error:
         raise PriceFeedError(
@@ -255,9 +262,22 @@ def persist_records(db: Session, records: list[dict]) -> dict[str, int]:
             variety = record.get("variety", "").strip() or None
             grade = record.get("grade", "").strip() or None
 
-            stmt = (
-                pg_insert(MarketPrice)
-                .values(
+            existing = (
+                db.query(MarketPrice)
+                .filter_by(
+                    market_id=market_id,
+                    crop_id=crop_id,
+                    variety=variety,
+                    price_date=price_date,
+                )
+                .first()
+            )
+            if existing is not None:
+                skipped += 1
+                continue
+
+            db.add(
+                MarketPrice(
                     market_id=market_id,
                     crop_id=crop_id,
                     variety=variety,
@@ -269,15 +289,9 @@ def persist_records(db: Session, records: list[dict]) -> dict[str, int]:
                     unit="Quintal",
                     source="data.gov.in",
                 )
-                .on_conflict_do_nothing(
-                    constraint="uq_market_crop_variety_date"
-                )
             )
-            result = db.execute(stmt)
-            if result.rowcount:  # type: ignore[union-attr]
-                inserted += 1
-            else:
-                skipped += 1
+            db.flush()
+            inserted += 1
         except Exception:
             logger.exception("Failed to process record: %s", record)
             skipped += 1
